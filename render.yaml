@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: ledgerbridge
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: COOKIE_SECURE
+        value: "1"
