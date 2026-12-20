@@ -2,6 +2,8 @@
 
 A payment-operations engineering sandbox that reconciles an internal card ledger against processor settlement records and manages fictional dispute review cases. It is designed to demonstrate financial data integrity and operational accountability rather than perform real payment authorization, fraud adjudication, credit decisions or network dispute submission.
 
+[Live sandbox](https://ledgerbridge-byz1.onrender.com/) · [CI verification](https://github.com/HasnainChavhan/ledgerbridge/actions/runs/50585829375) · [Architecture and operations](docs/OPERATIONS.md)
+
 ## Why this exists
 
 Merchants and payment teams need to explain the differences between transaction ledgers and bank payouts, including fees, refunds, chargebacks and missing or duplicated records. Dispute teams must track evidence requirements and response deadlines. LedgerBridge provides a reference implementation of these workflows with a deterministic engine and a dedicated operations dashboard.
