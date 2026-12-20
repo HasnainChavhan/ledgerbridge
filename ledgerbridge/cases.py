@@ -4,14 +4,14 @@ import json
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from contextlib import contextmanager
 
 CASE_SEEDS = (
-    ("CASE-101", "PAY-005", "duplicate_settlement", 7125, "2026-12-23", ["settlement_report","ledger_record"]),
-    ("CASE-102", "PAY-018", "credit_not_processed", 22400, "2026-12-21", ["refund_record","receipt"]),
-    ("CASE-103", "PAY-023", "chargeback_review", 28275, "2026-12-24", ["transaction_record","dispute_notice"]),
+    ("CASE-101", "PAY-005", "duplicate_settlement", 7125, 3, ["settlement_report","ledger_record"]),
+    ("CASE-102", "PAY-018", "credit_not_processed", 22400, 1, ["refund_record","receipt"]),
+    ("CASE-103", "PAY-023", "chargeback_review", 28275, 4, ["transaction_record","dispute_notice"]),
 )
 TTL = 3600
 MAX_WORKSPACES = 250
@@ -88,7 +88,9 @@ class CaseStore:
             if db.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] >= MAX_WORKSPACES:
                 raise Capacity("Demo capacity reached. Try again later.")
             db.execute("INSERT INTO workspaces VALUES (?,?)",(key,now+TTL))
-            for cid,ref,reason,amt,deadline,required in CASE_SEEDS:
+            today = datetime.fromtimestamp(now, timezone.utc).date()
+            for cid,ref,reason,amt,days,required in CASE_SEEDS:
+                deadline = (today + timedelta(days=days)).isoformat()
                 db.execute("""INSERT INTO cases(workspace,id,reference,reason,amount_minor,deadline,required)
                               VALUES(?,?,?,?,?,?,?)""",
                            (key,cid,ref,reason,amt,deadline,canonical(required)))
@@ -113,20 +115,48 @@ class CaseStore:
             key=self.verify(db,token)
             return [self.to_case(r) for r in db.execute("SELECT * FROM cases WHERE workspace=? ORDER BY deadline,id",(key,))]
 
-    def audit(self,token,cid):
+    def audit(self, token, cid):
+        # The case and events must come from a single snapshot during concurrent updates.
         with self.connect() as db:
-            key=self.verify(db,token)
-            if not db.execute("SELECT 1 FROM cases WHERE workspace=? AND id=?",(key,cid)).fetchone():
+            db.execute("BEGIN")
+            key = self.verify(db, token)
+            case = db.execute(
+                "SELECT * FROM cases WHERE workspace=? AND id=?", (key, cid)
+            ).fetchone()
+            if not case:
                 raise Missing("Case not found")
-            events=[]
-            previous="0"*64
-            valid=True
-            for row in db.execute("SELECT event,hash FROM audit WHERE workspace=? AND case_id=? ORDER BY sequence",(key,cid)):
-                event=json.loads(row["event"])
-                valid=valid and event["previous_hash"]==previous and digest(event)==row["hash"] and event["sequence"]==len(events)
-                events.append({**event,"hash":row["hash"]})
-                previous=row["hash"]
-            return {"events":events,"integrity_valid":valid}
+            rows = db.execute(
+                "SELECT sequence,event,hash FROM audit WHERE workspace=? "
+                "AND case_id=? ORDER BY sequence", (key, cid)
+            ).fetchall()
+
+        stages = [("created", "open"), ("start", "investigating"),
+                  ("review", "ready"), ("close", "closed")]
+        valid = 0 < len(rows) == case["version"] + 1 <= len(stages)
+        previous = "0" * 64
+        events = []
+        try:
+            for index, row in enumerate(rows):
+                event = json.loads(row["event"])
+                if not isinstance(event, dict):
+                    return {"events": [], "integrity_valid": False}
+                valid = valid and (
+                    row["sequence"] == event["sequence"] == index
+                    and event["case_id"] == cid
+                    and event["previous_hash"] == previous
+                    and digest(event) == row["hash"]
+                    and (event["action"], event["status"]) == stages[index]
+                    and event["evidence"] == (sorted(json.loads(case["required"])) if index >= 2 else [])
+                )
+                events.append({**event, "hash": row["hash"]})
+                previous = row["hash"]
+            valid = valid and (
+                events[-1]["status"] == case["status"]
+                and events[-1]["evidence"] == json.loads(case["evidence"])
+            )
+        except (ValueError, KeyError, TypeError):
+            return {"events": [], "integrity_valid": False}
+        return {"events": events, "integrity_valid": valid}
 
     def advance(self,token,cid,expected_version,action,evidence):
         with self.connect() as db:

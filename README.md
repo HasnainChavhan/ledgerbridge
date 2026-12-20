@@ -2,7 +2,27 @@
 
 A payment-operations engineering sandbox that reconciles an internal card ledger against processor settlement records and manages fictional dispute review cases. It is designed to demonstrate financial data integrity and operational accountability rather than perform real payment authorization, fraud adjudication, credit decisions or network dispute submission.
 
-[Live sandbox](https://ledgerbridge-byz1.onrender.com/) · [CI verification](https://github.com/HasnainChavhan/ledgerbridge/actions/runs/50585829375) · [Architecture and operations](docs/OPERATIONS.md)
+[Live sandbox](https://ledgerbridge-byz1.onrender.com/) · [CI verification](https://github.com/HasnainChavhan/ledgerbridge/actions/workflows/ci.yml) · [Architecture and operations](docs/OPERATIONS.md)
+
+## Investigate a settlement in one minute
+
+1. Open the live sandbox and select **PAY-005**. Two processor rows share a reference. Both count toward the batch balance, leaving an extra $70.35. Neither is silently chosen as the correct match.
+2. Run **Multi-currency exceptions** and select **PAY-016**. The ledger and processor use different currencies, so the detail view shows two independent contributions.
+3. Start a dispute workspace. Try marking a case ready with an incomplete checklist, then complete the evidence and open its audit history.
+
+## How the numbers reconcile
+
+For each reference and currency, `variance_by_currency` records the sum of all settlement nets minus the sum of all ledger nets. A missing side contributes zero to this calculation. The separate `difference_minor` field remains null unless there is one comparable row on each side. The CSV includes both source ID lists and the per-currency breakdown.
+
+The default USD batch has five exceptions. Their contributions explain the full $52.88 difference.
+
+| Reference | Cause | USD contribution |
+| --- | --- | ---: |
+| PAY-005 | Repeated settlement | +70.35 |
+| PAY-008 | Missing settlement | -105.27 |
+| PAY-013 | Higher processing fee | -1.20 |
+| PAY-020 | Incorrect settlement arithmetic | +5.00 |
+| PAY-999 | Missing ledger entry | +84.00 |
 
 ## Why this exists
 
@@ -45,7 +65,7 @@ flowchart LR
 - **Reconciliation:** O(n + m + k log k) matching by reference. The sorted output is deterministic. Duplicate references are flagged rather than guessed. Signed integer minor units avoid binary floating-point accumulation; currencies are never aggregated without conversion. Refunds and chargebacks are negative gross entries; fees reduce settlement net.
 - **Exceptions:** missing ledger, missing settlement, ambiguous duplicates, currency mismatch, gross/fee/net mismatch and arithmetic inconsistency.
 - **Case operations:** isolated anonymous one-hour workspaces with cryptographically random session IDs stored as hashes; server-side SQLite transactions and foreign keys enforce scope. Valid transitions are open → investigating → ready → closed. Evidence must meet the fictional checklist before review or closure. A stale version yields HTTP 409.
-- **Audit:** each state transition and audit event commit atomically. Event versions, timestamps, hashes and previous hashes detect modification within the stored chain. This is not immutable third-party logging.
+- **Audit:** each state transition and audit event commit atomically. Event versions, timestamps, hashes and previous hashes detect modification within the stored chain. The verifier also checks the event count and final status against the case in one database snapshot. Anyone able to rewrite the database could replace both records.
 - **Frontend:** responsive, keyboard-accessible dashboard, live computed metrics, currency-separated balances, filters, exception reason detail, CSV export, case review and audit timeline. No external UI dependencies.
 - **Deployment:** pinned direct Python dependencies, non-root Docker container, dedicated health check, automated tests and CI build/smoke test. See [operational boundaries](docs/OPERATIONS.md).
 
@@ -66,7 +86,7 @@ curl -fsS http://127.0.0.1:8000/api/sample/exceptions > /tmp/ledgerbridge-demo.j
 curl -fsS -H 'Content-Type: application/json' -d @/tmp/ledgerbridge-demo.json http://127.0.0.1:8000/api/reconcile
 ```
 
-The standard example includes 24 ledger records, 25 settlement rows and 25 reference groups: 20 matched and 5 exceptions. The clean scenario has 24 exact matches. Tests additionally verify duplicate source-row rejection, strict numeric validation, currency mismatch, ordering invariance, cross-session separation, stale-version conflicts, invalid transitions, audit tamper detection and API/body-limit/security behavior.
+The standard example includes 24 ledger records, 25 settlement rows and 25 reference groups: 20 matched and 5 exceptions. The clean scenario has 24 exact matches. The suite includes 200 seeded batch permutations and subsets, a race between eight writers, truncated audit histories, and invalid settlement arithmetic within a duplicate group. Tests additionally verify duplicate source-row rejection, strict numeric validation, currency mismatch, ordering invariance, cross-session separation, stale-version conflicts, invalid transitions, audit tamper detection and API/body-limit/security behavior.
 
 ## Production boundaries
 
