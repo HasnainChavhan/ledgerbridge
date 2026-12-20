@@ -1,0 +1,33 @@
+name: Quality gates
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt
+      - run: python -m unittest discover -s tests -v
+      - run: node --check static/app.js
+      - name: Build container
+        run: docker build -t ledgerbridge:test .
+      - name: Smoke-test container
+        run: |
+          docker run -d --name ledgerbridge -p 8080:8000 ledgerbridge:test
+          trap 'docker logs ledgerbridge; docker rm -f ledgerbridge' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/health; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8080/health
+          curl --fail --silent http://127.0.0.1:8080/api/sample/clean | python -c 'import json,sys; assert len(json.load(sys.stdin)["ledger"])==24'
