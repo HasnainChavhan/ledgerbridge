@@ -84,7 +84,6 @@ def reconcile(batch: Batch) -> dict:
                 if l.gross != r.gross_minor: reasons.append("gross_mismatch")
                 if l.fee_minor != r.fee_minor: reasons.append("fee_mismatch")
                 if l.net != r.net_minor: reasons.append("net_mismatch")
-        currency = l.currency if l else (r.currency if r else None)
         # Attribute every row once, even when a pairwise comparison is ambiguous.
         impact = defaultdict(int)
         for entry in left:
@@ -94,7 +93,8 @@ def reconcile(batch: Batch) -> dict:
         results.append({
             "variance_by_currency": dict(sorted(impact.items())),
             "reference": ref,
-            "currency": currency,
+            # A balanced currency is still present, even if its variance is zero.
+            "currency": next(iter(impact)) if len(impact) == 1 else None,
             "ledger_currency": l.currency if l else None,
             "settlement_currency": r.currency if r else None,
             "expected_minor": l.net if l else None,
