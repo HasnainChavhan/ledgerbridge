@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8000 LEDGERBRIDGE_DB=/tmp/ledgerbridge/sandbox.sqlite
 WORKDIR /app
 COPY requirements.txt .
