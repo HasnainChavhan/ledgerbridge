@@ -14,6 +14,8 @@ A payment-operations engineering sandbox that reconciles an internal card ledger
 
 For each reference and currency, `variance_by_currency` records the sum of all settlement nets minus the sum of all ledger nets. A missing side contributes zero to this calculation. The separate `difference_minor` field remains null unless there is one comparable row on each side. The CSV includes both source ID lists and the per-currency breakdown.
 
+The API returns a single `currency` only when every row for a reference uses that currency. For a mixed reference such as `PAY-016` in the multi-currency sample, `currency` is `null`. The dashboard shows all currencies in `variance_by_currency`, including any whose entries balance to zero.
+
 The default USD batch has five exceptions. Their contributions explain the full $52.88 difference.
 
 | Reference | Cause | USD contribution |

@@ -20,8 +20,31 @@ class VarianceTests(unittest.TestCase):
     def test_cross_currency_has_two_separate_legs(self):
         report = reconcile(sample("mixed_currency"))
         row = next(r for r in report["results"] if r["reference"] == "PAY-016")
+        self.assertIsNone(row["currency"])
+        self.assertEqual(row["ledger_currency"], "USD")
+        self.assertEqual(row["settlement_currency"], "EUR")
         self.assertEqual(row["variance_by_currency"], {"EUR": 19839, "USD": -19839})
         self.assertIsNone(row["difference_minor"])
+
+    def test_single_currency_survives_duplicate_rows_without_a_counterpart(self):
+        rows = [r for r in sample().settlement if r.reference == "PAY-005"]
+        report = reconcile(Batch(ledger=[], settlement=rows))
+        row = report["results"][0]
+        self.assertEqual(row["currency"], "USD")
+        self.assertIsNone(row["actual_minor"])
+        self.assertIsNone(row["difference_minor"])
+        self.assertEqual(row["status"], "exception")
+
+    def test_duplicate_with_another_currency_keeps_the_balanced_currency(self):
+        source = sample()
+        ledger = [r for r in source.ledger if r.reference == "PAY-005"]
+        settlement = [r for r in source.settlement if r.reference == "PAY-005"]
+        settlement[1].currency = "INR"
+        for rows in (settlement, settlement[::-1]):
+            row = reconcile(Batch(ledger=ledger, settlement=rows))["results"][0]
+            self.assertEqual(row["variance_by_currency"], {"INR": 7035, "USD": 0})
+            self.assertIsNone(row["currency"])
+            self.assertIsNone(row["difference_minor"])
 
     def test_variance_is_conserved_under_subsampling_and_reordering(self):
         rng = Random(17)

@@ -26,13 +26,19 @@ function renderRows(){
   const mode=$("filter").value, q=$("search").value.trim().toUpperCase();
   const rows=report.results.filter(r=>(mode==="all"||r.status===mode)&&r.reference.includes(q));
   $("results").replaceChildren(...rows.map(r=>{
-    const tr=make("tr");const fields=[r.reference,r.ledger_currency&&r.settlement_currency&&r.ledger_currency!==r.settlement_currency?r.ledger_currency+" / "+r.settlement_currency:r.currency??"—",money(r.expected_minor,r.ledger_currency),money(r.actual_minor,r.settlement_currency),money(r.difference_minor,r.currency)];
+    const tr = make("tr");
+    // Preserve ledger / settlement order for a pair. Duplicates can span more currencies.
+    const currencyLabel = r.ledger_currency && r.settlement_currency && r.ledger_currency !== r.settlement_currency
+      ? r.ledger_currency + " / " + r.settlement_currency
+      : Object.keys(r.variance_by_currency).join(" / ");
+    const fields = [currencyLabel, money(r.expected_minor, r.ledger_currency),
+                    money(r.actual_minor, r.settlement_currency), money(r.difference_minor, r.currency)];
     const refCell = make("td");
     const inspect = make("button", r.reference, "reference-link");
     inspect.addEventListener("click", () => showReference(r));
     refCell.append(inspect);
     tr.append(refCell);
-    fields.slice(1).forEach((x,i)=>tr.append(make("td",x,i===3&&r.difference_minor?"variance":i>=1?"amount":"")));
+    fields.forEach((x,i)=>tr.append(make("td",x,i===3&&r.difference_minor?"variance":i>=1?"amount":"")));
     const cell=make("td");cell.append(make("span",r.status==="matched"?"Matched":"Exception","label "+(r.status==="matched"?"good":"warn")));
     if(r.reasons.length)cell.append(make("span",r.reasons.map(pretty).join(" · "),"reason"));
     tr.append(cell);return tr;
