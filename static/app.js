@@ -1,13 +1,17 @@
 "use strict";
 const $=id=>document.getElementById(id);
-let report=null, cases=[], selectedCase=null, sourceBatch=null;
+let report=null, selectedCase=null, sourceBatch=null;
 const pretty=s=>s.replaceAll("_"," ");
 const money=(n,c)=>n===null||n===undefined||!c?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:c}).format(n/100);
 function make(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 async function api(path,options={}){
   const response=await fetch(path,{...options,headers:{"Content-Type":"application/json",...options.headers},credentials:"same-origin"});
   const data=await response.json();
-  if(!response.ok)throw new Error(typeof data.detail==="string"?data.detail:"Request failed ("+response.status+")");
+  if(!response.ok){
+    const error=new Error(typeof data.detail==="string"?data.detail:"Request failed ("+response.status+")");
+    if(response.status===409)error.currentCase=data.current_case;
+    throw error;
+  }
   return data;
 }
 function status(el,text,error=false){el.textContent=text;el.classList.toggle("error",error)}
@@ -119,34 +123,58 @@ function exportResults(){
 }
 async function workspace(){
   $("workspace").disabled=true;status($("case-notice"),"Opening isolated workspace…");
-  try{const data=await api("/api/workspace",{method:"POST"});cases=data.cases;renderCases();status($("case-notice"),"Workspace active for one hour. Case actions are recorded in the server-side audit history.")}
+  try{const data=await api("/api/workspace",{method:"POST"});$("cases").replaceChildren(...data.cases.map(caseCard));status($("case-notice"),"Workspace active for one hour. Case actions are recorded in the server-side audit history.")}
   catch(e){status($("case-notice"),e.message,true)}finally{$("workspace").disabled=false}
 }
-function renderCases(){
-  $("cases").replaceChildren(...cases.map(c=>{
-    const wrap=make("article",undefined,"case-card");wrap.append(make("h3",c.id+" · "+c.reference),make("span",pretty(c.status),"label "+(c.status==="closed"?"good":"warn")),make("p",pretty(c.reason)),make("strong",money(c.amount_minor,"USD")),make("p","Illustrative deadline: "+c.deadline),make("p","Evidence checklist"));
-    const checks=[];
-    c.required.forEach(item=>{const label=make("label");const input=make("input");input.type="checkbox";input.checked=c.evidence.includes(item);input.disabled=c.status!=="investigating";checks.push([item,input]);label.append(input,document.createTextNode(pretty(item)));wrap.append(label)});
-    const actions=make("div",undefined,"case-actions");
-    const transitions={open:["start","Start review"],investigating:["review","Mark ready"],ready:["close","Close demo case"]};
-    if(transitions[c.status]){
-      const [action,label]=transitions[c.status], btn=make("button",label);btn.addEventListener("click",async()=>{
-        btn.disabled=true;
-        try{const evidence=checks.filter(([,input])=>input.checked).map(([k])=>k);
-          await api("/api/cases/"+c.id+"/transition",{method:"POST",body:JSON.stringify({expected_version:c.version,action,evidence})});
-          cases=(await api("/api/cases")).cases;renderCases();status($("case-notice"),c.id+" updated successfully.");if(selectedCase===c.id)await loadAudit(c.id)
-        }catch(e){status($("case-notice"),e.message,true);btn.disabled=false}
-      });actions.append(btn)
-    }
-    const auditBtn=make("button","Audit history","secondary");auditBtn.addEventListener("click",()=>loadAudit(c.id));actions.append(auditBtn);wrap.append(actions);return wrap;
-  }))
+function caseCard(c){
+  const wrap=make("article",undefined,"case-card");wrap.append(make("h3",c.id+" · "+c.reference),make("span",pretty(c.status),"label "+(c.status==="closed"?"good":"warn")),make("p",pretty(c.reason)),make("strong",money(c.amount_minor,"USD")),make("p","Illustrative deadline: "+c.deadline),make("p","Evidence checklist"));
+  const checks=[];
+  c.required.forEach(item=>{const label=make("label");const input=make("input");input.type="checkbox";input.checked=c.evidence.includes(item);input.disabled=c.status!=="investigating";checks.push([item,input]);label.append(input,document.createTextNode(pretty(item)));wrap.append(label)});
+  const actions=make("div",undefined,"case-actions");
+  const transitions={open:["start","Start review"],investigating:["review","Mark ready"],ready:["close","Close demo case"]};
+  if(transitions[c.status]){
+    const [action,label]=transitions[c.status], btn=make("button",label);
+    btn.addEventListener("click",async()=>{
+      btn.disabled=true;
+      const evidence=checks.filter(([,input])=>input.checked).map(([k])=>k);
+      let current, stale=false;
+      try{
+        current=await api("/api/cases/"+c.id+"/transition",{
+          method:"POST",body:JSON.stringify({expected_version:c.version,action,evidence})
+        });
+      }catch(e){
+        if(e.currentCase?.id!==c.id){
+          status($("case-notice"),e.message,true);
+          btn.disabled=false;
+          return;
+        }
+        current=e.currentCase;
+        stale=true;
+      }
+      // Keep unsaved checklists on other cards and never replay a stale action.
+      if(!wrap.isConnected)return;
+      wrap.replaceWith(caseCard(current));
+      status($("case-notice"),stale
+        ? c.id+" changed elsewhere. The case has been refreshed. Your action was not applied."
+        : c.id+" updated successfully.",stale);
+      if(selectedCase===c.id)await loadAudit(c.id);
+    });
+    actions.append(btn);
+  }
+  const auditBtn=make("button","Audit history","secondary");auditBtn.addEventListener("click",()=>loadAudit(c.id));actions.append(auditBtn);wrap.append(actions);return wrap;
 }
+
+let auditRequest=0;
 async function loadAudit(id){
   selectedCase=id;
-  try{const data=await api("/api/cases/"+id+"/audit");
+  const request=++auditRequest;
+  try{
+    const data=await api("/api/cases/"+id+"/audit");
+    // A slower response must not replace a newer case history.
+    if(request!==auditRequest)return;
     const box=$("audit");box.hidden=false;box.replaceChildren(make("h3",id+" · Audit history"),make("p",data.integrity_valid?"Event hash chain verified":"Event integrity check failed",data.integrity_valid?"":"error"));
     const ol=make("ol");data.events.forEach(event=>{const li=make("li",event.at+" · "+pretty(event.action)+" → "+pretty(event.status)+" · ");li.append(make("code",event.hash));ol.append(li)});box.append(ol);
-  }catch(e){status($("case-notice"),e.message,true)}
+  }catch(e){if(request===auditRequest)status($("case-notice"),e.message,true)}
 }
 $("run").addEventListener("click",run);$("filter").addEventListener("change",renderRows);$("search").addEventListener("input",renderRows);$("export").addEventListener("click",exportResults);$("workspace").addEventListener("click",workspace);
 run();

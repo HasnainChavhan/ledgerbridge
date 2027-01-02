@@ -97,6 +97,34 @@ class APITests(unittest.TestCase):
         self.assertEqual(r.status_code,200,r.text)
         self.assertEqual(self.client.get("/api/cases/CASE-101/audit").json()["integrity_valid"],True)
         self.assertEqual(self.client.post("/api/cases/CASE-101/transition",json={"expected_version":0,"action":"start","evidence":[]}).status_code,409)
+
+    def test_stale_transition_returns_current_case_without_replaying_action(self):
+        self.client.post("/api/workspace")
+        path = "/api/cases/CASE-101"
+        start = {"expected_version": 0, "action": "start"}
+        started = self.client.post(path + "/transition", json=start).json()
+        review = {"expected_version": 1, "action": "review", "evidence": started["required"]}
+        ready = self.client.post(path + "/transition", json=review)
+        self.assertEqual(ready.status_code, 200, ready.text)
+
+        stale = self.client.post(path + "/transition", json=start)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json().get("current_case"), ready.json())
+        self.assertNotIn("workspace", stale.json()["current_case"])
+        audit = self.client.get(path + "/audit").json()
+        self.assertTrue(audit["integrity_valid"])
+        self.assertEqual([event["action"] for event in audit["events"]], ["created", "start", "review"])
+
+    def test_incomplete_checklist_is_not_a_stale_version(self):
+        self.client.post("/api/workspace")
+        path = "/api/cases/CASE-101/transition"
+        self.client.post(path, json={"expected_version": 0, "action": "start"})
+        review = {"expected_version": 1, "action": "review", "evidence": ["ledger_record"]}
+        response = self.client.post(path, json=review)
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("current_case", response.json())
+        self.assertIn("incomplete evidence", response.json()["detail"])
+
     def test_body_limit_and_cross_site(self):
         self.assertEqual(self.client.post("/api/reconcile",content=b"x"*256001).status_code,413)
         self.assertEqual(self.client.post("/api/workspace",headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
