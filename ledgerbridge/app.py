@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from .reconcile import Batch, reconcile
 from .scenarios import sample
-from .cases import CaseStore, Conflict, Missing, Capacity
+from .cases import CaseStore, Conflict, Missing, Capacity, StaleCase
 
 log=logging.getLogger("ledgerbridge")
 BASE=Path(__file__).resolve().parents[1]
@@ -65,6 +65,9 @@ def create_app(db_path: str | None=None):
 
     @app.exception_handler(Missing)
     async def missing(_,e): return JSONResponse({"detail":str(e)},status_code=404)
+    @app.exception_handler(StaleCase)
+    async def stale_case(_, e):
+        return JSONResponse({"detail": str(e), "current_case": e.current_case}, status_code=409)
     @app.exception_handler(Conflict)
     async def conflict(_,e): return JSONResponse({"detail":str(e)},status_code=409)
     @app.exception_handler(Capacity)

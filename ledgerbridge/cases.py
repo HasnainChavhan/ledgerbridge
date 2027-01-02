@@ -17,6 +17,12 @@ TTL = 3600
 MAX_WORKSPACES = 250
 
 class Conflict(Exception): pass
+
+class StaleCase(Conflict):
+    def __init__(self, current_case):
+        super().__init__("Case changed; reload and retry")
+        self.current_case = current_case
+
 class Missing(Exception): pass
 class Capacity(Exception): pass
 
@@ -165,7 +171,8 @@ class CaseStore:
             row=db.execute("SELECT * FROM cases WHERE workspace=? AND id=?",(key,cid)).fetchone()
             if not row: raise Missing("Case not found")
             case=self.to_case(row)
-            if expected_version != case["version"]: raise Conflict("Case changed; reload and retry")
+            if expected_version != case["version"]:
+                raise StaleCase(case)
             required=set(case["required"])
             if not set(evidence)<=required or len(evidence)!=len(set(evidence)):
                 raise Conflict("Evidence must contain unique items from the case checklist")
